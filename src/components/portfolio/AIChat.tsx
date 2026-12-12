@@ -5,6 +5,7 @@ import { useNavigate } from "react-router-dom";
 import AIChatSidebar from "./AIChatSidebar";
 import { speak, stopSpeaking } from "@/utils/speak";
 import { GeminiLiveClient } from "@/utils/geminiLiveClient";
+import { getPortfolioFallbackReply } from "@/utils/portfolioAssistant";
 
 const SUGGESTED_QUESTIONS = [
   "Tell me about Manish Yadav",
@@ -279,7 +280,7 @@ const AIChat = () => {
   // Initialize Gemini Live Client with AudioPlayer & AudioStreamer
   useEffect(() => {
     const apiKey = (import.meta as any).env?.VITE_GEMINI_API_KEY;
-    if (!apiKey) return;
+    if (!apiKey || !String(apiKey).startsWith("AIza")) return;
 
     const client = new GeminiLiveClient(apiKey);
     liveClientRef.current = client;
@@ -394,29 +395,33 @@ const AIChat = () => {
     setLoading(true);
 
     if (!fromVoice) {
-      const updatedMessages = [...messages, `You:${question}`];
-      setMessages(updatedMessages);
+      setMessages((prev) => [...prev, `You:${question}`]);
     } else {
       setVoiceSubtitle(`Listening to: "${question}"...`);
     }
     setInput("");
 
     try {
-      const customApi = (import.meta as any).env?.VITE_API_URL;
+      const customApi = (import.meta as any).env?.VITE_API_URL as string | undefined;
       const isLocal =
         window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1";
-      const endpoints = isLocal
-        ? [customApi || "http://localhost:3000/api/chat", "https://ai-backend-wine-seven.vercel.app/api/chat"]
-        : [
-            ...(customApi && !customApi.includes("localhost") ? [customApi] : []),
-            "https://ai-backend-wine-seven.vercel.app/api/chat",
-          ];
+      const isUnusedLocal3000 =
+        Boolean(customApi) &&
+        /^https?:\/\/(localhost|127\.0\.0\.1):3000\/api\/chat\/?$/i.test(customApi!.trim());
+      const endpoints = Array.from(
+        new Set([
+          ...(customApi && !isUnusedLocal3000 && (isLocal || !customApi.includes("localhost"))
+            ? [customApi]
+            : []),
+          "https://ai-backend-wine-seven.vercel.app/api/chat",
+        ])
+      );
 
       let replyText = "";
       for (const endpoint of endpoints) {
         try {
           const controller = new AbortController();
-          const timeoutId = setTimeout(() => controller.abort(), 4500);
+          const timeoutId = setTimeout(() => controller.abort(), 6500);
           const res = await fetch(endpoint, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -424,26 +429,31 @@ const AIChat = () => {
             signal: controller.signal,
           });
           clearTimeout(timeoutId);
+          if (!res.ok) continue;
+
           const data = await res.json();
-          if (data && data.reply && !data.reply.includes("technical issue")) {
-            replyText = data.reply;
+          const candidate = typeof data?.reply === "string" ? data.reply.trim() : "";
+          if (
+            candidate &&
+            !candidate.toLowerCase().includes("technical issue") &&
+            !candidate.toLowerCase().includes("something went wrong")
+          ) {
+            replyText = candidate;
             break;
-          } else if (data && data.reply) {
-            replyText = data.reply;
           }
         } catch (err) {
           console.warn(`Failed connecting to ${endpoint}:`, err);
         }
       }
 
-      const finalReply =
-        replyText ||
-        "There seems to be a technical issue right now. Please try again shortly!";
+      const finalReply = replyText || getPortfolioFallbackReply(question);
 
       if (!fromVoice) {
-        const newMessages = [...messages, `You:${question}`, `AI:${finalReply}`];
-        setMessages(newMessages);
-        setTypingIndex(newMessages.length - 1);
+        setMessages((prev) => {
+          const next = [...prev, `AI:${finalReply}`];
+          setTypingIndex(next.length - 1);
+          return next;
+        });
       } else {
         setVoiceSubtitle(finalReply);
       }
@@ -459,10 +469,15 @@ const AIChat = () => {
         isLoadingRef.current = false;
       }
     } catch {
+      const fallbackReply = getPortfolioFallbackReply(question);
       if (!fromVoice) {
-        setMessages((prev) => [...prev, "AI:Something went wrong. Please try again."]);
+        setMessages((prev) => {
+          const next = [...prev, `AI:${fallbackReply}`];
+          setTypingIndex(next.length - 1);
+          return next;
+        });
       } else {
-        setVoiceSubtitle("Something went wrong. Please try speaking again.");
+        setVoiceSubtitle(fallbackReply);
       }
       isLoadingRef.current = false;
       if (isContinuousVoiceRef.current) {

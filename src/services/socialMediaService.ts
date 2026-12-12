@@ -77,9 +77,9 @@ export const INITIAL_SOCIAL_LINKS: SocialLinkItem[] = [
   {
     id: "social-instagram",
     name: "Instagram",
-    url: "https://www.instagram.com/msfincode/?hl=en",
+    url: "https://www.instagram.com/ms_maniish/",
     platform: "instagram",
-    enabled: false,
+    enabled: true,
     order: 4,
   },
   {
@@ -101,13 +101,61 @@ export const INITIAL_SOCIAL_LINKS: SocialLinkItem[] = [
 ];
 
 const LOCAL_STORAGE_KEY = "portfolio_social_links_data";
+const INSTAGRAM_MIGRATION_KEY = "portfolio_social_links_instagram_ms_maniish_v1";
+
+/**
+ * Migrates cached social links once so the updated enabled Instagram link appears
+ * even when an older localStorage cache exists, without overriding future admin edits.
+ */
+const migrateInstagramCacheIfNeeded = (items: SocialLinkItem[]): SocialLinkItem[] => {
+  if (localStorage.getItem(INSTAGRAM_MIGRATION_KEY)) {
+    return items;
+  }
+
+  const defaultInstagram = INITIAL_SOCIAL_LINKS.find(
+    (item) => item.id === "social-instagram"
+  );
+  if (!defaultInstagram) {
+    return items;
+  }
+
+  let matched = false;
+  const next = items.map((item) => {
+    if (item.id === "social-instagram" || item.platform?.toLowerCase() === "instagram") {
+      matched = true;
+      return {
+        ...item,
+        name: item.name || defaultInstagram.name,
+        url: defaultInstagram.url,
+        platform: "instagram",
+        enabled: true,
+      };
+    }
+    return item;
+  });
+
+  if (!matched) {
+    next.push(defaultInstagram);
+    next.sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
+  }
+
+  localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(next));
+  localStorage.setItem(INSTAGRAM_MIGRATION_KEY, "1");
+  return next;
+};
 
 export const getLocalSocialLinks = (): SocialLinkItem[] => {
   try {
     const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
-    if (!raw) return INITIAL_SOCIAL_LINKS;
+    if (!raw) {
+      localStorage.setItem(INSTAGRAM_MIGRATION_KEY, "1");
+      return INITIAL_SOCIAL_LINKS;
+    }
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) && parsed.length > 0 ? parsed : INITIAL_SOCIAL_LINKS;
+    if (!Array.isArray(parsed) || parsed.length === 0) {
+      return INITIAL_SOCIAL_LINKS;
+    }
+    return migrateInstagramCacheIfNeeded(parsed);
   } catch {
     return INITIAL_SOCIAL_LINKS;
   }
